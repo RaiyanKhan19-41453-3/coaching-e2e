@@ -34,4 +34,11 @@ test('exam service: candidate takes an MCQ exam and gets an AI-assisted report',
   await api(EXAM_API, `/api/reports/exams/${exam.id}/publish`, examiner, null, 'POST');
   const result = await api(EXAM_API, `/api/reports?examId=${exam.id}`, examiner);
   expect(result.length).toBe(1);
+  expect(Number(result[0].totalScore)).toBeGreaterThan(0);
+
+  // The MCQ response must have been persisted and graded, not just displayed.
+  const detail = await api(EXAM_API, `/api/reports/${result[0].id}`, examiner);
+  const marks = detail.answers?.map((a: any) => Number(a.marksAwarded ?? 0)) ?? [];
+  if (marks.length) expect(Math.max(...marks)).toBeGreaterThan(0);
+  else expect(Number(detail.objectiveScore)).toBeGreaterThan(0);
 });

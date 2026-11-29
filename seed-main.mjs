@@ -16,12 +16,14 @@ const idOf = v => typeof v === 'string' ? v : v?.id ?? v?.Id ?? null;
 const login = async (email, password, slug) =>
   (await call('/api/auth/login', { email, password, tenantSlug: slug }, null, 'POST')).accessToken;
 
-const stats = { created: 0, skipped: 0 };
+const stats = { created: 0, skipped: 0, failed: 0 };
 const attempt = async (label, fn) => {
   try { await fn(); stats.created++; console.log(`+ ${label}`); }
   catch (e) {
+    // Only expected duplicate/conflict responses are tolerated; everything else
+    // is a real problem and must fail the seed run instead of being hidden.
     if (/already|conflict|duplicate|409/i.test(e.message)) { stats.skipped++; console.log(`= ${label} (already exists)`); }
-    else { stats.skipped++; console.log(`! ${label}: ${e.message}`); }
+    else { stats.failed++; console.error(`! ${label}: ${e.message}`); throw e; }
   }
 };
 
@@ -40,7 +42,9 @@ const courseDefs = [
   ['MATH-201', 'Applied Mathematics', 2, 9],
   ['ENG-101', 'English Communication', 0, 6],
 ];
+const existingCourses = await call('/api/courses', undefined, token);
 for (const [code, name, level, months] of courseDefs) {
+  if (existingCourses.some(c => c.code === code)) continue;
   await attempt(`Course ${code}`, () => call('/api/courses',
     { code, name, description: `${name} — full coaching program`, level, durationMonths: months, isActive: true }, token));
 }
@@ -81,8 +85,10 @@ const batchDefs = [
   ['SE-2026-A', 'Software Engineering — Batch A', 'SE-101'],
   ['MATH-2026-A', 'Applied Mathematics — Batch A', 'MATH-201'],
 ];
+const existingBatches = (await call('/api/batches?pageSize=50', undefined, token)).items ?? [];
 for (const [code, name, courseCode] of batchDefs) {
   if (!yearId || !courseByCode[courseCode]) continue;
+  if (existingBatches.some(b => b.code === code)) continue;
   await attempt(`Batch ${code}`, () => call('/api/batches', {
     courseId: courseByCode[courseCode].id, academicYearId: yearId, termId: null,
     name, code, startDate: '2026-09-01', endDate: '2027-05-31', capacity: 30,
@@ -136,16 +142,19 @@ const feeDefs = [
   ['Tuition — Software Engineering', 'TUITION-SE', 18000, 'SE-101'],
   ['Tuition — Mathematics', 'TUITION-MATH', 15000, 'MATH-201'],
 ];
+const existingFees = await call('/api/fee-structures', undefined, token);
 for (const [name, code, amount, courseCode] of feeDefs) {
-  if (!courseByCode[courseCode]) continue;
+  if (!courseByCode[courseCode] || existingFees.some(f => f.code === code)) continue;
   await attempt(`Fee structure ${code}`, () => call('/api/fee-structures', {
     courseId: courseByCode[courseCode].id, batchId: null, name, code, amount, currency: 'BDT',
     frequency: 1, taxPercent: 0, effectiveFrom: '2026-07-01', effectiveTo: null,
   }, token));
 }
 const fees = await call('/api/fee-structures', undefined, token);
+const existingInvoices = await call('/api/invoices', undefined, token);
 for (const [i, student] of students.slice(0, 5).entries()) {
   let invoiceId;
+  if (existingInvoices.some(inv => inv.studentId === student.id)) continue;
   await attempt(`Invoice for ${student.email}`, async () => {
     invoiceId = idOf(await call('/api/invoices', {
       studentId: student.id, enrollmentId: null,
@@ -156,7 +165,9 @@ for (const [i, student] of students.slice(0, 5).entries()) {
   if (invoiceId && i < 3) await attempt(`Payment for ${student.email}`, () =>
     call(`/api/invoices/${invoiceId}/payments`, { amount: 6000, currency: 'BDT', method: 0, gatewayTransactionId: null }, token));
 }
+const existingDiscounts = await call('/api/discounts', undefined, token);
 for (const [code, name, type, value] of [['EARLY10', 'Early bird 10%', 0, 10], ['SIBLING500', 'Sibling discount', 1, 500]]) {
+  if (existingDiscounts.some(d => d.code === code)) continue;
   await attempt(`Discount ${code}`, () => call('/api/discounts', {
     code, name, type, value, maxDiscountAmount: null, courseId: null,
     validFrom: '2026-07-01', validTo: '2027-06-30', usageLimit: 100,
@@ -199,22 +210,29 @@ const announcements = [
   ['Midterm schedule published', 'Midterm assessments run from 12 to 19 October.', 2],
   ['Library hours extended', 'The reading room is now open until 9 PM on weekdays.', 1],
 ];
-for (const [title, body, priority] of announcements) await attempt(`Announcement: ${title}`, () =>
-  call('/api/communication/announcements', { title, body,
+const existingAnnouncements = await call('/api/communication/announcements', undefined, token);
+for (const [title, body, priority] of announcements) {
+  if (existingAnnouncements.some(a => a.title === title)) continue;
+  await attempt(`Announcement: ${title}`, () => call('/api/communication/announcements', { title, body,
     targetAudienceJson: '{"roles":["Student","Teacher"]}', priority, isPinned: priority === 3 }, token));
+}
 for (const teacher of teachers.slice(0, 2)) await attempt(`Message to ${teacher.email}`, () =>
   call('/api/communication/messages', { conversationId: null, recipientId: teacher.id,
     body: 'Please review the new batch schedule before Friday.' }, token));
 
-// Materials
+// Materials — MaterialType ordinals: Document=0, Pdf=1, Video=2, Slide=3, Audio=4, Link=5, Code=6.
+const existingMaterials = await call('/api/assets/materials', undefined, token);
 for (const [title, type, url] of [
   ['Course outline — Software Engineering', 0, 'https://example.org/outline.pdf'],
-  ['Week 1 lecture recording', 1, 'https://example.org/week1.mp4'],
+  ['Week 1 lecture recording', 2, 'https://example.org/week1.mp4'],
   ['Practice problem set', 0, 'https://example.org/problems.pdf'],
-  ['Reference: Clean Code', 2, 'https://example.org/clean-code'],
-]) await attempt(`Material: ${title}`, () => call('/api/assets/materials', {
-  batchId: batches[0]?.id ?? null, topicId: null, title, type, assetId: null,
-  externalUrl: url, durationMinutes: type === 1 ? 55 : null, order: 0,
-}, token));
+  ['Reference: Clean Code', 5, 'https://example.org/clean-code'],
+]) {
+  if (existingMaterials.some(m => m.title === title)) continue;
+  await attempt(`Material: ${title}`, () => call('/api/assets/materials', {
+    batchId: batches[0]?.id ?? null, topicId: null, title, type, assetId: null,
+    externalUrl: url, durationMinutes: type === 2 ? 55 : null, order: 0,
+  }, token));
+}
 
 console.log(`\nMain seed complete: ${stats.created} created, ${stats.skipped} skipped/existing.`);

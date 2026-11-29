@@ -59,14 +59,19 @@ await shot(`${EXAM_OUT}/exam-entry.png`);
 let seed=null;
 try { seed=JSON.parse(await readFile(process.env.SEED_FILE ?? '/work/seed-exam.json','utf8')); } catch {}
 let exam, cand, asg;
-if (seed && seed.examId) {
-  exam={id:seed.examId}; cand=seed.candidateToken;
-  asg={assignmentId:seed.assignmentId,attemptToken:seed.attemptToken};
-} else {
+if (seed?.examId) exam={id:seed.examId};
+if (!exam) {
   exam=await api(EXAM,'/api/exams',admin,{title:'Mathematics Final',durationMinutes:60,totalMarks:10,requireCamera:false,requireMicrophone:false,lockTab:false,disableCopyPaste:false,aiEvaluationEnabled:true,requireIdentityVerification:false});
   await api(EXAM,`/api/exams/${exam.id}/questions`,admin,{type:0,text:'What is 2 + 2?',optionsJson:'[{"id":"a","text":"3"},{"id":"b","text":"4"},{"id":"c","text":"5"}]',correctAnswerJson:'{"value":"b"}',marks:5,order:1});
   await api(EXAM,`/api/exams/${exam.id}/questions`,admin,{type:4,text:'Explain the Pythagorean theorem in your own words.',marks:5,order:2});
   await api(EXAM,`/api/exams/${exam.id}/publish`,admin,null,'POST');
+}
+if (seed?.candidateToken && seed?.assignmentId && seed?.attemptToken) {
+  cand=seed.candidateToken;
+  asg={assignmentId:seed.assignmentId,attemptToken:seed.attemptToken};
+} else {
+  // Tokens are not persisted by the seeder unless explicitly requested, so
+  // mint a fresh candidate assignment here when none are available.
   const cid=crypto.randomUUID(); cand=tok(cid,'Student',tenant);
   asg=await api(EXAM,'/api/candidates/assign',admin,{examId:exam.id,candidateId:cid,candidateName:'Demo Candidate',candidateEmail:`${cid}@demo.local`});
   await api(EXAM,`/api/candidate/consent?assignmentId=${asg.assignmentId}&accepted=true`,cand,null,'POST');

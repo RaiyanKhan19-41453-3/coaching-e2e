@@ -11,6 +11,9 @@ test('platform UI: sign in, receive a live notification and upload a material', 
   await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible();
   await page.goto(`${MAIN_WEB}/notifications`);
   await expect(page.getByRole('heading', { name: 'Notifications' })).toBeVisible();
+  // The SignalR subscription must be live before the announcement is posted,
+  // otherwise the notification is missed entirely.
+  await expect(page.getByRole('heading', { name: 'Notifications' }).locator('..').getByText('connected', { exact: true })).toBeVisible({ timeout: 45_000 });
 
   await api(MAIN_API, '/api/communication/announcements', token, {
     title: 'E2E exam schedule', body: 'Finals next week', targetAudienceJson: '{"roles":["Admin"]}',
@@ -24,5 +27,5 @@ test('platform UI: sign in, receive a live notification and upload a material', 
     name: fileName, mimeType: 'text/plain', buffer: Buffer.from('e2e upload content'),
   });
   await page.getByRole('button', { name: 'Upload' }).click();
-  await expect(page.getByText(fileName)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('cell', { name: fileName })).toBeVisible({ timeout: 30_000 });
 });

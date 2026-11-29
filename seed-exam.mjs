@@ -129,8 +129,15 @@ const shotAsg = await call(EXAM, '/api/candidates/assign', {
   candidateEmail: `${shotId}@demo.local`,
 }, admin);
 await call(EXAM, `/api/candidate/consent?assignmentId=${shotAsg.assignmentId}&accepted=true`, null, shotToken, 'POST');
-await writeFile(OUT, JSON.stringify({
+
+// Live candidate credentials are opt-in only: writing them to disk by default
+// leaks reusable tokens into screenshots/artifacts.
+const includeTokens = process.env.SEED_WRITE_TOKENS === '1';
+const seedData = {
   examId: mainExamId, attemptId: first.attemptId, reportId: first.reportId,
+};
+if (includeTokens) Object.assign(seedData, {
   candidateToken: shotToken, assignmentId: shotAsg.assignmentId, attemptToken: shotAsg.attemptToken,
-}, null, 2));
-console.log(`\nExam seed complete. Seed data written to ${OUT}`);
+});
+await writeFile(OUT, JSON.stringify(seedData, null, 2));
+console.log(`\nExam seed complete. Seed data written to ${OUT}${includeTokens ? ' (with opt-in tokens)' : ' (no tokens)'}`);
