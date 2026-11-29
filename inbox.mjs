@@ -6,15 +6,15 @@ const MAIN = process.env.MAIN_API ?? 'http://localhost:18081';
 const KEY = process.env.EXAM_INTEGRATION_KEY ?? 'dev-integration-key';
 
 const call = async (path, body, token, method, headers = {}) => {
-  for (let attempt = 0; attempt < 4; attempt++) {
+  for (let attempt = 0; attempt < 8; attempt++) {
     const r = await fetch(MAIN + path, {
       method: method ?? (body !== undefined ? 'POST' : 'GET'),
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...headers },
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
     const text = await r.text();
-    if (r.status === 429 && attempt < 3) {
-      await new Promise(resolve => setTimeout(resolve, 2000 * (attempt + 1)));
+    if (r.status === 429 && attempt < 7) {
+      await new Promise(resolve => setTimeout(resolve, 5000 * (attempt + 1)));
       continue;
     }
     if (!r.ok) throw new Error(`${method ?? 'GET'} ${path}: ${r.status} ${text.slice(0, 200)}`);
