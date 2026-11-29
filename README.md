@@ -28,8 +28,11 @@ docker run --rm --network host -v "$PWD":/work -w /work --entrypoint node coachi
 docker run --rm --network host -v "$PWD":/work -w /work --entrypoint node coaching-e2e seed-exam.mjs
 ```
 
-`seed-exam.mjs` writes `/work/seed-exam.json` with a fresh single-use attempt token so
-`capture.mjs` can show a live candidate session (`SEED_FILE=/work/seed-exam.json`). It is gitignored.
+`seed-exam.mjs` writes `/work/seed-exam.json` so `capture.mjs` can show a live candidate
+session (`SEED_FILE=/work/seed-exam.json`). It is gitignored. Writing tokens into that
+file is **opt-in**: by default it contains only IDs (no reusable credentials). Set
+`SEED_WRITE_TOKENS=1` to include the fresh single-use candidate/attempt tokens when a
+capture actually needs to drive a live session.
 
 ## Suites
 

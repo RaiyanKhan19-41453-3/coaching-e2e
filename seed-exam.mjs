@@ -63,7 +63,9 @@ const buildExam = async (title, duration, total) => {
     await call(EXAM, `/api/exams/${id}/questions`, q, admin);
     console.log(`+ Question: ${q.text}`);
   }
-  if (detail.status === 0) { await call(EXAM, `/api/exams/${id}/publish`, null, admin); console.log(`+ Published ${title}`); }
+  // The API serialises ExamStatus with JsonStringEnumConverter, so a draft is
+  // either the ordinal 0 or the string "Draft" depending on the service build.
+  if (detail.status === 0 || detail.status === 'Draft') { await call(EXAM, `/api/exams/${id}/publish`, null, admin); console.log(`+ Published ${title}`); }
   return id;
 };
 
@@ -88,7 +90,10 @@ for (const [name] of candidates) {
   const attemptId = started.attemptId;
   const questions = await call(EXAM, `/api/attempts/${attemptId}/questions`, undefined, candToken);
   for (const q of questions) {
-    const value = q.type === 0 ? 'b' : q.type === 2 ? 'true' : `A clear explanation for question ${q.order}.`;
+    // Grading compares the raw JSON text of `value`, so TrueFalse answers must be
+    // real booleans (matching correctAnswerJson `{"value":true}`), not the string
+    // "true". TrueFalse is type 2; type 0 is single choice.
+    const value = q.type === 0 ? 'b' : q.type === 2 ? true : `A clear explanation for question ${q.order}.`;
     await call(EXAM, `/api/attempts/${attemptId}/answers`,
       { questionId: q.questionId ?? q.id, responseJson: JSON.stringify({ value }) }, candToken);
   }

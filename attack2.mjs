@@ -49,7 +49,7 @@ denied('exam: cross-user answer write', await req(EXAM,`/api/attempts/${attemptI
 denied('exam: cross-user evidence read', await req(EXAM,`/api/evidence/attempts/${attemptId}`,candidateB));
 denied('exam: cross-user proctor event', await req(EXAM,`/api/attempts/${attemptId}/events`,candidateB,{type:6,severity:5}));
 denied('exam: cross-user report generate', await req(EXAM,`/api/attempts/${attemptId}/report`,candidateB,null,'POST'));
-denied('exam: cross-user result', await req(EXAM,`/api/attempts/${attemptId}/result`,candidateB));
+denied('exam: cross-user result', await req(EXAM,`/api/reports/attempts/${attemptId}/result`,candidateB));
 // Question from another exam must be rejected.
 const other=await req(EXAM,'/api/exams',adminA,{title:'Other',durationMinutes:10,totalMarks:1,requireCamera:false,requireMicrophone:false,lockTab:false,disableCopyPaste:false,aiEvaluationEnabled:false,requireIdentityVerification:false});
 const otherId=JSON.parse(other.text).id;

@@ -29,6 +29,12 @@ const attempt = async (label, fn) => {
 
 const token = await login('admin@star.local', 'Password123!', 'star-coaching');
 
+// GET-before-POST helpers. A re-run must create nothing new; these list helpers
+// let us detect records left by a previous run by code/email/name/note instead
+// of relying on the API to reject duplicates.
+const list = async path => await call(path, undefined, token);
+const asArray = v => Array.isArray(v) ? v : (v?.items ?? []);
+
 // Academic year — batches require one.
 let years = await call('/api/academic-years', undefined, token);
 if (!years.length) await attempt('Academic year 2026-27', () => call('/api/academic-years',
@@ -104,11 +110,15 @@ for (const [i, batch] of batches.entries()) {
   }
   if (teachers[i]) await attempt(`Assign teacher to ${batch.code}`, () =>
     call(`/api/batches/${batch.id}/teachers`, { teacherId: teachers[i].id, isLead: true }, token));
-  await attempt(`Schedule rule for ${batch.code}`, () => call('/api/schedule-rules', {
-    batchId: batch.id, dayOfWeek: 1 + i, startTime: '18:00:00', endTime: '20:00:00',
-    validFrom: '2026-09-01', validTo: '2027-05-31', teacherId: teachers[i]?.id ?? null,
-    roomId: null, topicId: null, recurrenceRule: 'FREQ=WEEKLY;BYDAY=MO,WE,FR',
-  }, token));
+  // A rule is identified by its batch + weekday. Skip if a previous run created it.
+  const existingRules = asArray(await list('/api/schedule-rules'));
+  if (!existingRules.some(r => r.batchId === batch.id && r.dayOfWeek === 1 + i)) {
+    await attempt(`Schedule rule for ${batch.code}`, () => call('/api/schedule-rules', {
+      batchId: batch.id, dayOfWeek: 1 + i, startTime: '18:00:00', endTime: '20:00:00',
+      validFrom: '2026-09-01', validTo: '2027-05-31', teacherId: teachers[i]?.id ?? null,
+      roomId: null, topicId: null, recurrenceRule: 'FREQ=WEEKLY;BYDAY=MO,WE,FR',
+    }, token));
+  }
 }
 
 // Materialise sessions and mark attendance so the dashboard and timetable are populated.
@@ -131,11 +141,15 @@ for (const batch of batches) {
   }
 }
 
-// Rooms
+// Rooms — identified by code.
+const existingRooms = asArray(await list('/api/rooms'));
 for (const [name, code, type, capacity] of [
   ['Room 101', 'R101', 0, 40], ['Computer Lab', 'LAB-1', 1, 30], ['Main Hall', 'HALL', 2, 120],
-]) await attempt(`Room ${code}`, () => call('/api/rooms',
-  { name, code, type, capacity, building: 'Main block', floor: '1' }, token));
+]) {
+  if (existingRooms.some(r => r.code === code)) continue;
+  await attempt(`Room ${code}`, () => call('/api/rooms',
+    { name, code, type, capacity, building: 'Main block', floor: '1' }, token));
+}
 
 // Finance
 const feeDefs = [
@@ -173,36 +187,59 @@ for (const [code, name, type, value] of [['EARLY10', 'Early bird 10%', 0, 10], [
     validFrom: '2026-07-01', validTo: '2027-06-30', usageLimit: 100,
   }, token));
 }
-for (const student of students.slice(0, 2)) await attempt(`Scholarship for ${student.email}`, () =>
-  call('/api/scholarships', { studentId: student.id, name: 'Merit scholarship', type: 0, value: 25,
-    startDate: '2026-09-01', endDate: '2027-05-31' }, token));
+// Scholarships — identified by student + name.
+const existingScholarships = asArray(await list('/api/scholarships'));
+for (const student of students.slice(0, 2)) {
+  if (existingScholarships.some(s => s.studentId === student.id && s.name === 'Merit scholarship')) continue;
+  await attempt(`Scholarship for ${student.email}`, () =>
+    call('/api/scholarships', { studentId: student.id, name: 'Merit scholarship', type: 0, value: 25,
+      startDate: '2026-09-01', endDate: '2027-05-31' }, token));
+}
 
 // CRM
 const leadDefs = [
   ['Sadman', 'Islam', 'Website'], ['Jannat', 'Begum', 'Referral'],
   ['Rakib', 'Hossain', 'WalkIn'], ['Tahmina', 'Akter', 'SocialMedia'],
 ];
+// Leads are keyed by their generated email. Carry IDs of pre-existing leads
+// forward so dependent applications/follow-ups can be matched on a re-run too.
+const existingLeads = asArray(await list('/api/crm/leads'));
 const leads = [];
-for (const [first, last, source] of leadDefs) await attempt(`Lead ${first}`, async () => {
-  const r = await call('/api/crm/leads', { firstName: first, lastName: last,
-    email: `${first.toLowerCase()}@lead.local`, phoneNumber: '01715000000',
-    source: ['Website', 'Referral', 'WalkIn', 'SocialMedia'].indexOf(source),
-    assignedToId: teachers[0]?.id ?? null, courseId: courseByCode['SE-101']?.id ?? null,
-    notes: 'Interested in the next intake' }, token);
-  leads.push({ id: idOf(r), first });
-});
-for (const [i, lead] of leads.slice(0, 2).entries()) await attempt(`Application for ${lead.first}`, async () => {
-  const r = await call('/api/crm/applications', { leadId: lead.id, courseId: courseByCode['SE-101']?.id,
-    academicYearId: yearId, firstName: lead.first, lastName: 'Islam', email: `${lead.first.toLowerCase()}@lead.local`,
-    phoneNumber: '01715000000', guardianName: 'Guardian', guardianPhone: '01716000000' }, token);
-  const applicationId = idOf(r);
-  if (i === 0) await attempt('Follow-up for application', () => call('/api/crm/follow-ups', {
-    leadId: lead.id, applicationId, note: 'Call to confirm documents',
-    scheduledAt: new Date(Date.now() + 86400000).toISOString() }, token));
-});
-await attempt('Lead follow-up', () => call('/api/crm/follow-ups', {
-  leadId: leads[2]?.id ?? null, applicationId: null, note: 'Send course brochure',
-  scheduledAt: new Date(Date.now() + 172800000).toISOString() }, token));
+for (const [first, last, source] of leadDefs) {
+  const email = `${first.toLowerCase()}@lead.local`;
+  const found = existingLeads.find(l => l.email === email);
+  if (found) { leads.push({ id: found.id, first }); continue; }
+  await attempt(`Lead ${first}`, async () => {
+    const r = await call('/api/crm/leads', { firstName: first, lastName: last,
+      email, phoneNumber: '01715000000',
+      source: ['Website', 'Referral', 'WalkIn', 'SocialMedia'].indexOf(source),
+      assignedToId: teachers[0]?.id ?? null, courseId: courseByCode['SE-101']?.id ?? null,
+      notes: 'Interested in the next intake' }, token);
+    leads.push({ id: idOf(r), first });
+  });
+}
+// Applications are listed by applicant name (firstName + " " + lastName).
+const existingApplications = asArray(await list('/api/crm/applications'));
+const followUpExists = async note =>
+  asArray(await list('/api/crm/follow-ups')).some(f => f.note === note);
+for (const [i, lead] of leads.slice(0, 2).entries()) {
+  const appName = `${lead.first} Islam`;
+  let applicationId = existingApplications.find(a => a.name === appName)?.id;
+  if (!applicationId) await attempt(`Application for ${lead.first}`, async () => {
+    const r = await call('/api/crm/applications', { leadId: lead.id, courseId: courseByCode['SE-101']?.id,
+      academicYearId: yearId, firstName: lead.first, lastName: 'Islam', email: `${lead.first.toLowerCase()}@lead.local`,
+      phoneNumber: '01715000000', guardianName: 'Guardian', guardianPhone: '01716000000' }, token);
+    applicationId = idOf(r);
+  });
+  if (i === 0 && !(await followUpExists('Call to confirm documents')))
+    await attempt('Follow-up for application', () => call('/api/crm/follow-ups', {
+      leadId: lead.id, applicationId, note: 'Call to confirm documents',
+      scheduledAt: new Date(Date.now() + 86400000).toISOString() }, token));
+}
+if (!(await followUpExists('Send course brochure')))
+  await attempt('Lead follow-up', () => call('/api/crm/follow-ups', {
+    leadId: leads[2]?.id ?? null, applicationId: null, note: 'Send course brochure',
+    scheduledAt: new Date(Date.now() + 172800000).toISOString() }, token));
 
 // Communication
 const announcements = [
@@ -216,9 +253,18 @@ for (const [title, body, priority] of announcements) {
   await attempt(`Announcement: ${title}`, () => call('/api/communication/announcements', { title, body,
     targetAudienceJson: '{"roles":["Student","Teacher"]}', priority, isPinned: priority === 3 }, token));
 }
-for (const teacher of teachers.slice(0, 2)) await attempt(`Message to ${teacher.email}`, () =>
+// Messages are not directly listable, so look for the exact body inside the
+// admin's existing direct conversations before sending it again.
+const messageBody = 'Please review the new batch schedule before Friday.';
+const conversations = asArray(await list('/api/communication/conversations'));
+let messageExists = false;
+for (const conv of conversations) {
+  const msgs = asArray(await list(`/api/communication/conversations/${conv.id}/messages`));
+  if (msgs.some(m => m.body === messageBody)) { messageExists = true; break; }
+}
+if (!messageExists) for (const teacher of teachers.slice(0, 2)) await attempt(`Message to ${teacher.email}`, () =>
   call('/api/communication/messages', { conversationId: null, recipientId: teacher.id,
-    body: 'Please review the new batch schedule before Friday.' }, token));
+    body: messageBody }, token));
 
 // Materials — MaterialType ordinals: Document=0, Pdf=1, Video=2, Slide=3, Audio=4, Link=5, Code=6.
 const existingMaterials = await call('/api/assets/materials', undefined, token);
