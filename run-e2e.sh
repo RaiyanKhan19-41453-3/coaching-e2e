@@ -19,6 +19,6 @@ set +e
 docker run --rm --network host coaching-e2e
 CODE=$?
 set -e
-echo "Stopping main platform containers (exam service stays up)..."
-docker ps --format '{{.Names}}' | grep -v '^proctored-exam-service-' | xargs -r docker stop >/dev/null 2>&1 || true
+echo "Stopping main platform containers (exam service and risk pipeline stay up)..."
+docker ps --format '{{.Names}}' | grep -vE '^(proctored-exam-service-|risk-)' | xargs -r docker stop >/dev/null 2>&1 || true
 exit $CODE
